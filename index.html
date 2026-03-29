@@ -1,0 +1,719 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ChipScope — Signal Visualizer</title>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg:       #070a0b;
+    --bg2:      #0c1014;
+    --panel:    #0f1419;
+    --border:   #1a2530;
+    --on:       #ff3b3b;
+    --on-bg:    #180808;
+    --on-glow:  rgba(255,59,59,0.28);
+    --off:      #00cc66;
+    --off-bg:   #021208;
+    --off-glow: rgba(0,204,102,0.18);
+    --acc:      #00aaff;
+    --acc-dim:  #005580;
+    --warn:     #ff8833;
+    --txt:      #b0c4d0;
+    --txt-dim:  #3a5060;
+    --mono:     'Share Tech Mono', 'Courier New', monospace;
+    --disp:     'Rajdhani', sans-serif;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--txt);
+    font-family: var(--mono);
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ── HEADER ─────────────────────────────────────── */
+  header {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 20px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg2);
+    flex-shrink: 0;
+    position: relative;
+    z-index: 10;
+  }
+
+  header h1 {
+    font-family: var(--disp);
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: 4px;
+    color: var(--acc);
+    text-transform: uppercase;
+  }
+
+  .badge {
+    font-size: 9px;
+    padding: 3px 8px;
+    background: transparent;
+    border: 1px solid var(--acc-dim);
+    color: var(--acc-dim);
+    letter-spacing: 2px;
+    text-transform: uppercase;
+  }
+
+  .stats {
+    margin-left: auto;
+    display: flex;
+    gap: 24px;
+    font-size: 10px;
+    color: var(--txt-dim);
+    letter-spacing: 1px;
+  }
+
+  .stat-val { color: var(--txt); }
+  .stat-on  { color: var(--on); }
+
+  /* ── CANVAS ─────────────────────────────────────── */
+  #canvas {
+    flex: 1;
+    overflow: hidden;
+    position: relative;
+  }
+
+  svg {
+    width: 100%;
+    height: 100%;
+  }
+
+  /* Dot grid background */
+  svg::before { content: ''; }
+
+  /* ── LINKS ──────────────────────────────────────── */
+  .link {
+    fill: none;
+    stroke-width: 1.5;
+    pointer-events: none;
+  }
+  .link-on {
+    stroke: var(--on);
+    stroke-opacity: 0.5;
+    stroke-dasharray: 8 4;
+    animation: flowOn 0.8s linear infinite;
+  }
+  .link-off {
+    stroke: var(--off);
+    stroke-opacity: 0.3;
+    stroke-dasharray: none;
+  }
+
+  @keyframes flowOn {
+    from { stroke-dashoffset: 24; }
+    to   { stroke-dashoffset: 0; }
+  }
+
+  /* ── NODES ──────────────────────────────────────── */
+  .node { cursor: pointer; }
+
+  .node-box {
+    rx: 4px; ry: 4px;
+    transition: filter 0.2s;
+  }
+  .node-on  .node-box {
+    fill:   var(--on-bg);
+    stroke: var(--on);
+    stroke-width: 1.5;
+    filter: drop-shadow(0 0 7px var(--on-glow));
+  }
+  .node-off .node-box {
+    fill:   var(--off-bg);
+    stroke: var(--off);
+    stroke-width: 1.5;
+    filter: drop-shadow(0 0 5px var(--off-glow));
+  }
+
+  .node-label {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: bold;
+    pointer-events: none;
+  }
+  .node-on  .node-label { fill: var(--txt); }
+  .node-off .node-label { fill: var(--txt); }
+
+  .node-power {
+    font-family: var(--mono);
+    font-size: 10px;
+    cursor: text;
+  }
+  .node-on  .node-power { fill: var(--on); }
+  .node-off .node-power { fill: var(--off); }
+
+  .node-dot { stroke: none; }
+  .node-on  .node-dot {
+    fill: var(--on);
+    filter: drop-shadow(0 0 3px var(--on));
+  }
+  .node-off .node-dot {
+    fill: var(--off);
+    filter: drop-shadow(0 0 3px var(--off));
+  }
+
+  .node-meta {
+    font-family: var(--mono);
+    font-size: 8px;
+    fill: var(--txt-dim);
+    pointer-events: none;
+  }
+
+  /* ── ACTION BUTTONS ─────────────────────────────── */
+  .node-actions {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.1s ease 0.25s; /* 250ms grace before hiding */
+  }
+  .node:hover .node-actions {
+    opacity: 1;
+    pointer-events: all;
+    transition: opacity 0.08s ease 0s; /* show immediately */
+  }
+
+  .act-btn { cursor: pointer; }
+  .act-btn circle {
+    fill: var(--panel);
+    stroke: var(--border);
+    stroke-width: 1;
+    transition: fill 0.15s, stroke 0.15s;
+  }
+  .act-btn text {
+    fill: var(--txt-dim);
+    font-size: 13px;
+    text-anchor: middle;
+    dominant-baseline: central;
+    pointer-events: none;
+  }
+  .act-add:hover circle  { fill: #001a2a; stroke: var(--acc); }
+  .act-add:hover text    { fill: var(--acc); }
+  .act-del:hover circle  { fill: #200a00; stroke: var(--warn); }
+  .act-del:hover text    { fill: var(--warn); }
+
+  /* ── TOOLTIP ─────────────────────────────────────── */
+  #tooltip {
+    position: absolute;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.12s;
+    background: #0a1520;
+    border: 1px solid var(--acc-dim);
+    padding: 10px 13px;
+    font-size: 10px;
+    min-width: 155px;
+    z-index: 50;
+  }
+  #tooltip.show { opacity: 1; }
+  .tt-head {
+    font-family: var(--disp);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--acc);
+    letter-spacing: 1px;
+    margin-bottom: 7px;
+  }
+  .tt-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 14px;
+    color: var(--txt-dim);
+    margin-bottom: 3px;
+  }
+  .tt-v  { color: var(--txt); }
+  .tt-on { color: var(--on); }
+  .tt-off { color: var(--off); }
+
+  /* ── POWER EDITOR ───────────────────────────────── */
+  #pwr-editor {
+    position: absolute;
+    display: none;
+    z-index: 100;
+  }
+  #pwr-editor input {
+    background: #050e18;
+    border: 1px solid var(--acc);
+    color: var(--on);
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 4px 8px;
+    width: 78px;
+    outline: none;
+  }
+
+  /* ── FOOTER ─────────────────────────────────────── */
+  footer {
+    position: absolute;
+    bottom: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 9px;
+    color: var(--txt-dim);
+    background: rgba(7,10,11,0.85);
+    padding: 5px 14px;
+    border: 1px solid var(--border);
+    letter-spacing: 0.8px;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>ChipScope</h1>
+  <div class="badge">Signal Visualizer</div>
+  <div class="stats">
+    <div>NODES <span class="stat-val" id="s-total">0</span></div>
+    <div>ACTIVE <span class="stat-on" id="s-active">0</span></div>
+    <div>TOTAL POWER <span class="stat-val" id="s-power">0W</span></div>
+  </div>
+</header>
+
+<div id="canvas">
+  <svg id="svg">
+    <defs>
+      <pattern id="dot-grid" x="0" y="0" width="24" height="24" patternUnits="userSpaceOnUse">
+        <circle cx="0.5" cy="0.5" r="0.5" fill="#141e28"/>
+      </pattern>
+    </defs>
+    <rect width="100%" height="100%" fill="url(#dot-grid)"/>
+    <g id="zoom-layer">
+      <g id="links-layer"></g>
+      <g id="nodes-layer"></g>
+    </g>
+  </svg>
+</div>
+
+<div id="tooltip"></div>
+<div id="pwr-editor"><input type="number" id="pwr-input" step="0.1" min="0" max="9999"/></div>
+
+<footer>
+  CLICK — toggle on/off &nbsp;·&nbsp; DBLCLICK POWER — edit &nbsp;·&nbsp; + — add child &nbsp;·&nbsp; × — remove &nbsp;·&nbsp; SCROLL — zoom &nbsp;·&nbsp; DRAG — pan
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<script>
+// ═══════════════════════════════════════════════════
+//  MOCK DATA
+// ═══════════════════════════════════════════════════
+let uid = 50;
+const nid = () => ++uid;
+
+let tree = {
+  id:1, name:"CPU Core", power:95.2, on:true, children:[
+    { id:2, name:"Pipeline A", power:42.1, on:true, children:[
+      { id:5,  name:"Fetch Unit",   power:12.3, on:true,  children:[] },
+      { id:6,  name:"Decode Unit",  power:14.7, on:true,  children:[] },
+      { id:7,  name:"Execute Unit", power:15.1, on:true,  children:[] },
+    ]},
+    { id:3, name:"Pipeline B", power:38.9, on:false, children:[
+      { id:8,  name:"Fetch Unit",   power:11.8, on:false, children:[] },
+      { id:9,  name:"Decode Unit",  power:12.4, on:false, children:[] },
+      { id:10, name:"Exec Unit",    power:14.7, on:false, children:[] },
+    ]},
+    { id:4, name:"Mem Controller", power:28.6, on:true, children:[
+      { id:11, name:"L1 Cache",  power: 8.2, on:true,  children:[] },
+      { id:12, name:"L2 Cache",  power:10.5, on:true,  children:[] },
+      { id:13, name:"L3 Cache",  power:14.1, on:false, children:[] },
+      { id:14, name:"I/O Bridge", power:9.3, on:true, children:[
+        { id:15, name:"PCIe",  power:4.2, on:true,  children:[] },
+        { id:16, name:"USB",   power:2.1, on:true,  children:[] },
+        { id:17, name:"SATA",  power:3.0, on:false, children:[] },
+      ]},
+    ]},
+  ]
+};
+
+// ═══════════════════════════════════════════════════
+//  TREE HELPERS
+// ═══════════════════════════════════════════════════
+function findNode(root, id) {
+  if (root.id === id) return root;
+  for (const c of root.children||[]) { const f=findNode(c,id); if(f) return f; }
+  return null;
+}
+
+function findParent(root, id) {
+  for (const c of root.children||[]) {
+    if (c.id === id) return root;
+    const p = findParent(c, id);
+    if (p) return p;
+  }
+  return null;
+}
+
+function pathToRoot(root, id, acc=[]) {
+  if (root.id === id) return [...acc, root];
+  for (const c of root.children||[]) {
+    const p = pathToRoot(c, id, [...acc, root]);
+    if (p) return p;
+  }
+  return null;
+}
+
+function countAll(node) {
+  return 1 + (node.children||[]).reduce((s,c)=>s+countAll(c),0);
+}
+
+function countOn(node) {
+  return (node.on?1:0) + (node.children||[]).reduce((s,c)=>s+countOn(c),0);
+}
+
+function sumPower(node) {
+  if (!node.on) return 0;
+  return node.power + (node.children||[]).reduce((s,c)=>s+sumPower(c),0);
+}
+
+// All children off → force parent off, recursively upward
+function propagateOff(id) {
+  let par = findParent(tree, id);
+  while (par) {
+    if ((par.children||[]).every(c=>!c.on)) {
+      par.on = false;
+      par = findParent(tree, par.id);
+    } else break;
+  }
+}
+
+// Turn on all ancestors of id
+function turnOnAncestors(id) {
+  const path = pathToRoot(tree, id);
+  if (path) path.forEach(n => { n.on = true; });
+}
+
+// Turn off all descendants
+function offDescendants(node) {
+  (node.children||[]).forEach(c => { c.on=false; offDescendants(c); });
+}
+
+// ── RANDOM-NODE GENERATOR (for demos) ─────────────────────────────────
+function collectAllNodeIds(root, acc = []) {
+  acc.push(root.id);
+  (root.children || []).forEach(c => collectAllNodeIds(c, acc));
+  return acc;
+}
+
+function generateRandomNodes(count) {
+  const ids = collectAllNodeIds(tree);
+  for (let i = 0; i < count; i++) {
+    const parentId = ids[Math.floor(Math.random() * ids.length)];
+    let parent = findNode(tree, parentId);
+    if (!parent) parent = tree;
+    if (!parent.children) parent.children = [];
+    const newId = nid();
+    const node = {
+      id: newId,
+      name: `Rnd ${newId}`,
+      power: +(Math.random() * 18 + 1).toFixed(1),
+      on: Math.random() > 0.3,
+      children: []
+    };
+    parent.children.push(node);
+    ids.push(newId);
+  }
+  // Re-evaluate parent on/off rules
+  enforceAll(tree);
+}
+
+// ═══════════════════════════════════════════════════
+//  D3 SETUP
+// ═══════════════════════════════════════════════════
+const NW = 130, NH = 52;          // node width / height
+const PAD_X = 80, PAD_Y = 24;    // extra spacing
+
+const svg  = d3.select('#svg');
+const zoomG = d3.select('#zoom-layer');
+const linksG = d3.select('#links-layer');
+const nodesG = d3.select('#nodes-layer');
+
+const zoom = d3.zoom().scaleExtent([0.15,3]).on('zoom', e => {
+  zoomG.attr('transform', e.transform);
+});
+svg.call(zoom);
+
+function initialTransform() {
+  const rect = document.getElementById('canvas').getBoundingClientRect();
+  svg.call(zoom.transform, d3.zoomIdentity.translate(40, rect.height/2).scale(0.85));
+}
+
+// ═══════════════════════════════════════════════════
+//  RENDER
+// ═══════════════════════════════════════════════════
+function update() {
+  // Build hierarchy
+  const root = d3.hierarchy(tree, d => d.children && d.children.length ? d.children : null);
+  const layout = d3.tree().nodeSize([NH + PAD_Y, NW + PAD_X]);
+  layout(root);
+
+  // In d3.tree: node.x = vertical pos, node.y = horizontal (depth)
+  // For left-right tree: screenX = node.y, screenY = node.x
+
+  const nodes = root.descendants();
+  const links = root.links();
+
+  // ── stats ──────────────────────────────────────
+  document.getElementById('s-total').textContent  = countAll(tree);
+  document.getElementById('s-active').textContent = countOn(tree);
+  document.getElementById('s-power').textContent  = sumPower(tree).toFixed(1)+'W';
+
+  // ── LINKS ──────────────────────────────────────
+  function linkPath(d) {
+    const sx = d.source.y + NW, sy = d.source.x + NH/2;
+    const tx = d.target.y,      ty = d.target.x + NH/2;
+    const mx = (sx+tx)/2;
+    return `M${sx},${sy} C${mx},${sy} ${mx},${ty} ${tx},${ty}`;
+  }
+
+  const lSel = linksG.selectAll('path.link').data(links, d => d.target.data.id);
+
+  lSel.enter().append('path').attr('class','link')
+    .attr('d', linkPath)
+  .merge(lSel)
+    .attr('class', d => 'link '+(d.target.data.on?'link-on':'link-off'))
+    .transition().duration(250).attr('d', linkPath);
+
+  lSel.exit().remove();
+
+  // ── NODES ──────────────────────────────────────
+  const nSel = nodesG.selectAll('g.node').data(nodes, d => d.data.id);
+
+  // — ENTER —
+  const nEnter = nSel.enter().append('g').attr('class','node')
+    .attr('transform', d => `translate(${d.y},${d.x})`);
+
+  // large transparent hit-area FIRST (behind everything) — bridges the gap to the buttons
+  nEnter.append('rect').attr('class','hit-area')
+    .attr('x',-4).attr('y',-8)
+    .attr('width', NW+38).attr('height', NH+16)
+    .attr('fill','transparent').attr('stroke','none');
+
+  // background rect
+  nEnter.append('rect').attr('class','node-box')
+    .attr('width',NW).attr('height',NH).attr('rx',4).attr('ry',4);
+
+  // status dot
+  nEnter.append('circle').attr('class','node-dot')
+    .attr('cx',11).attr('cy',NH/2).attr('r',4);
+
+  // name label
+  nEnter.append('text').attr('class','node-label')
+    .attr('x',22).attr('y',19);
+
+  // power label (clickable)
+  nEnter.append('text').attr('class','node-power')
+    .attr('x',22).attr('y',37);
+
+  // meta (leaf/children count)
+  nEnter.append('text').attr('class','node-meta')
+    .attr('x',NW-6).attr('y',NH-7).attr('text-anchor','end');
+
+  // action buttons
+  const acts = nEnter.append('g').attr('class','node-actions');
+
+  const addBtn = acts.append('g').attr('class','act-btn act-add')
+    .attr('transform',`translate(${NW+14},${NH/2-10})`);
+  addBtn.append('circle').attr('r',9);
+  addBtn.append('text').attr('dy','0.35em').text('+');
+
+  const delBtn = acts.append('g').attr('class','act-btn act-del')
+    .attr('transform',`translate(${NW+14},${NH/2+10})`);
+  delBtn.append('circle').attr('r',9);
+  delBtn.append('text').attr('dy','0.35em').text('×');
+
+
+  // — MERGE —
+  const nMerge = nEnter.merge(nSel);
+
+  // update class
+  nMerge.attr('class', d => `node node-${d.data.on?'on':'off'}`);
+
+  // update position with transition
+  nMerge.transition().duration(280)
+    .attr('transform', d => `translate(${d.y},${d.x})`);
+
+  // update text
+  nMerge.select('.node-label').text(d => d.data.name);
+  nMerge.select('.node-power').text(d => `⚡ ${(+d.data.power).toFixed(1)}W`);
+  nMerge.select('.node-meta').text(d => {
+    const ch = d.data.children||[];
+    return ch.length ? `${ch.length} ch` : 'leaf';
+  });
+
+  // — EVENTS — (clear first to avoid duplicates)
+  nMerge.on('click mouseenter mousemove mouseleave', null);
+  nMerge.select('.node-power').on('dblclick', null);
+  nMerge.select('.act-add').on('click', null);
+  nMerge.select('.act-del').on('click', null);
+
+  nMerge.on('click', function(ev, d) {
+    if (ev.defaultPrevented) return;
+    toggleNode(d.data.id);
+  });
+
+  nMerge.on('mouseenter', (ev,d) => showTip(d.data,ev))
+        .on('mousemove',  (ev)   => moveTip(ev))
+        .on('mouseleave', ()     => hideTip());
+
+  nMerge.select('.node-power').on('dblclick', function(ev, d) {
+    ev.stopPropagation();
+    ev.preventDefault();
+    openPwrEdit(d.data.id, ev.pageX, ev.pageY, d.data.power);
+  });
+
+  nMerge.select('.act-add').on('click', function(ev, d) {
+    ev.stopPropagation();
+    ev.preventDefault();
+    addChild(d.data.id);
+  });
+
+  nMerge.select('.act-del').on('click', function(ev, d) {
+    ev.stopPropagation();
+    ev.preventDefault();
+    if (d.data.id === tree.id) return;   // protect root
+    removeNode(d.data.id);
+  });
+
+  // — EXIT —
+  nSel.exit().remove();
+}
+
+// ═══════════════════════════════════════════════════
+//  ACTIONS
+// ═══════════════════════════════════════════════════
+function toggleNode(id) {
+  const node = findNode(tree, id);
+  if (!node) return;
+  if (node.on) {
+    // turning OFF: also turn off all descendants
+    node.on = false;
+    offDescendants(node);
+    // propagate off upward
+    propagateOff(id);
+  } else {
+    // turning ON: force ancestors on too
+    node.on = true;
+    turnOnAncestors(id);
+  }
+  update();
+}
+
+function addChild(parentId) {
+  const par = findNode(tree, parentId);
+  if (!par) return;
+  if (!par.children) par.children = [];
+  par.children.push({
+    id: nid(),
+    name: `Node ${uid}`,
+    power: +(Math.random()*18+2).toFixed(1),
+    on: par.on,
+    children: []
+  });
+  update();
+}
+
+function removeNode(id) {
+  function rm(node) {
+    if (!node.children) return false;
+    const i = node.children.findIndex(c=>c.id===id);
+    if (i !== -1) { node.children.splice(i,1); return true; }
+    return node.children.some(c=>rm(c));
+  }
+  rm(tree);
+  // re-enforce parent rules bottom-up
+  enforceAll(tree);
+  update();
+}
+
+function enforceAll(node) {
+  (node.children||[]).forEach(c=>enforceAll(c));
+  if ((node.children||[]).length && (node.children||[]).every(c=>!c.on)) {
+    node.on = false;
+  }
+}
+
+// ═══════════════════════════════════════════════════
+//  POWER EDITOR
+// ═══════════════════════════════════════════════════
+let editId = null;
+const pwrEditor = document.getElementById('pwr-editor');
+const pwrInput  = document.getElementById('pwr-input');
+
+function openPwrEdit(id, px, py, val) {
+  editId = id;
+  pwrEditor.style.display = 'block';
+  pwrEditor.style.left = (px - 39)+'px';
+  pwrEditor.style.top  = (py - 15)+'px';
+  pwrInput.value = val;
+  setTimeout(()=>{ pwrInput.focus(); pwrInput.select(); }, 10);
+}
+
+function commitPwr() {
+  if (editId === null) return;
+  const node = findNode(tree, editId);
+  const v = parseFloat(pwrInput.value);
+  if (node && !isNaN(v) && v >= 0) node.power = v;
+  editId = null;
+  pwrEditor.style.display = 'none';
+  update();
+}
+
+pwrInput.addEventListener('keydown', e => {
+  if (e.key === 'Enter')  commitPwr();
+  if (e.key === 'Escape') { editId=null; pwrEditor.style.display='none'; }
+  e.stopPropagation();
+});
+pwrInput.addEventListener('blur', commitPwr);
+document.addEventListener('mousedown', e => {
+  if (!pwrEditor.contains(e.target) && editId!==null) commitPwr();
+});
+
+// ═══════════════════════════════════════════════════
+//  TOOLTIP
+// ═══════════════════════════════════════════════════
+const tip = document.getElementById('tooltip');
+
+function showTip(data, ev) {
+  const ch = (data.children||[]).length;
+  tip.innerHTML = `
+    <div class="tt-head">${data.name}</div>
+    <div class="tt-row">STATUS <span class="${data.on?'tt-on':'tt-off tt-v'}">${data.on?'● ON':'○ OFF'}</span></div>
+    <div class="tt-row">POWER <span class="tt-v">${(+data.power).toFixed(1)} W</span></div>
+    <div class="tt-row">CHILDREN <span class="tt-v">${ch}</span></div>
+    <div class="tt-row">NODE ID <span class="tt-v">#${data.id}</span></div>
+  `;
+  tip.classList.add('show');
+  moveTip(ev);
+}
+
+function moveTip(ev) {
+  const x = ev.clientX + 16, y = ev.clientY - 8;
+  tip.style.left = x+'px';
+  tip.style.top  = y+'px';
+}
+
+function hideTip() { tip.classList.remove('show'); }
+
+// ═══════════════════════════════════════════════════
+//  INIT
+// ═══════════════════════════════════════════════════
+// Generate demo nodes (adds 300 random nodes)
+generateRandomNodes(300);
+initialTransform();
+update();
+</script>
+</body>
+</html>
